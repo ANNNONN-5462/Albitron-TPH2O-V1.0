@@ -5,11 +5,6 @@ type: software
 authors:
   - family-names: Yang
     given-names: Bowei
-  - family-names: Liu
-    given-names: Dianhewen
-  - family-names: Hou
-    given-names: Tong
-    orcid: "https://orcid.org/0000-0002-8847-3018"
 version: "1.0"
 doi: "10.5281/zenodo.22183009"
 license: MIT
