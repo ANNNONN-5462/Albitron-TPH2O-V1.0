@@ -44,15 +44,15 @@ The Python workflow runs on a standard 64-bit computer. A GPU is not required. C
 
 ## Quick test
 
-The quick test verifies that the released prediction model can be loaded and used to produce finite T-P-H2O predictions from a small example table.
+The quick test downloads the released `models.zip` archive from Zenodo, extracts the released prediction model, and uses it to generate T-P-H2O predictions for a small example table.
 
 Run:
 
 ```bash
-python quick_test.py --download
+python quick_test.py
 ```
 
-The command downloads the required model files from the Zenodo release if they are not already available locally, reads `data/quick_test_input.csv`, runs prediction with the natural-sample configuration, and checks the resulting T, P, and H2O values. If the archived reference output is available in the Zenodo release, the predictions are also compared numerically with that reference.
+On the first run, the script downloads `models.zip` from the permanent Zenodo release, extracts `Albitron-TPH2O_V1.0_model.joblib` and the support model when present, reads `data/quick_test_input.csv`, and predicts T, P, and H2O with the natural-sample configuration. The downloaded archive is cached locally for later runs.
 
 A successful run ends with:
 
@@ -60,7 +60,19 @@ A successful run ends with:
 Albitron-TPH2O V1.0 quick test PASSED
 ```
 
-The quick-test rows are examples drawn from the calibration archive. Their experimental T, P, and H2O values are not used as model inputs during prediction. The quick test is a functional check and is not an independent performance evaluation.
+To download the archive again, run:
+
+```bash
+python quick_test.py --refresh
+```
+
+If `models.zip` has already been downloaded manually, it can be used directly:
+
+```bash
+python quick_test.py --archive /path/to/models.zip
+```
+
+The example rows are drawn from the calibration archive. Their experimental T, P, and H2O values are not used as model inputs during prediction. The quick test verifies that the released model can be downloaded, loaded, and used for prediction; it is not an independent evaluation of predictive performance.
 
 ## Calibration data
 
@@ -136,4 +148,5 @@ Citation metadata are provided in `CITATION.cff`. Please cite the associated man
 ## Contact
 
 **Bowei Yang** - software author  
-E-mail: `ybw5771@gmail.com`
+**Tong Hou** - corresponding author, China University of Geosciences (Beijing)  
+E-mail: `thou@cugb.edu.cn`

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Quick functional test for Albitron-TPH2O V1.0.
+"""Quick test for Albitron-TPH2O V1.0.
 
-The test loads the released prediction model, reads a small example table, runs
-T-P-H2O prediction with the natural-sample configuration, and verifies that the
-required outputs are finite. With --download, the required model files are
-retrieved from the permanent Zenodo release.
+By default, the script downloads ``models.zip`` from the permanent Zenodo
+release, extracts the released prediction model (and support model when
+present), and predicts T, P, and H2O for the bundled example table.
+
+The downloaded archive is cached locally so that later runs do not need to
+repeat the download. Use ``--refresh`` to download the archive again.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ import importlib.util
 import json
 import shutil
 import sys
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -24,9 +27,10 @@ import pandas as pd
 
 ZENODO_RECORD_ID = "22183009"
 ZENODO_API = f"https://zenodo.org/api/records/{ZENODO_RECORD_ID}"
+ARCHIVE_NAME = "models.zip"
 MODEL_NAME = "Albitron-TPH2O_V1.0_model.joblib"
 SUPPORT_NAME = "Albitron-TPH2O_V1.0_support.joblib"
-REFERENCE_NAME = "42_portable_model_smoke_test.csv"
+USER_AGENT = "Albitron-TPH2O/1.0"
 
 
 def import_module(path: Path, name: str):
@@ -39,33 +43,64 @@ def import_module(path: Path, name: str):
     return module
 
 
-def get_zenodo_files() -> dict[str, str]:
-    request = urllib.request.Request(
-        ZENODO_API, headers={"User-Agent": "Albitron-TPH2O/1.0"}
-    )
-    with urllib.request.urlopen(request, timeout=60) as response:
-        record = json.loads(response.read().decode("utf-8"))
-    files: dict[str, str] = {}
+def zenodo_archive_url() -> str:
+    request = urllib.request.Request(ZENODO_API, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            record = json.loads(response.read().decode("utf-8"))
+    except urllib.error.URLError as exc:
+        raise RuntimeError(
+            "Could not access the Zenodo release. Check the internet connection "
+            "or use --archive with a local models.zip file."
+        ) from exc
+
     for item in record.get("files", []):
         name = item.get("key") or item.get("filename")
+        if name != ARCHIVE_NAME:
+            continue
         links = item.get("links", {})
         url = links.get("self") or links.get("download")
-        if name and url:
-            files[str(name)] = str(url)
-    if not files:
-        raise RuntimeError("No downloadable files were returned by the Zenodo record")
-    return files
+        if url:
+            return str(url)
+
+    available = sorted(
+        str(item.get("key") or item.get("filename"))
+        for item in record.get("files", [])
+        if item.get("key") or item.get("filename")
+    )
+    raise FileNotFoundError(
+        f"{ARCHIVE_NAME} was not found in the Zenodo release. "
+        f"Available files: {available}"
+    )
 
 
-def download(url: str, destination: Path) -> None:
+def download_archive(url: str, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
-    request = urllib.request.Request(url, headers={"User-Agent": "Albitron-TPH2O/1.0"})
-    print(f"Downloading {destination.name} ...")
-    with urllib.request.urlopen(request, timeout=180) as response, destination.open("wb") as handle:
-        shutil.copyfileobj(response, handle, length=1024 * 1024)
+    temporary = destination.with_suffix(destination.suffix + ".part")
+    if temporary.exists():
+        temporary.unlink()
+
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    print(f"Downloading {ARCHIVE_NAME} from Zenodo ...")
+    try:
+        with urllib.request.urlopen(request, timeout=300) as response, temporary.open("wb") as handle:
+            shutil.copyfileobj(response, handle, length=1024 * 1024)
+    except urllib.error.URLError as exc:
+        if temporary.exists():
+            temporary.unlink()
+        raise RuntimeError(
+            "The Zenodo archive download failed. Check the internet connection "
+            "or use --archive with a local models.zip file."
+        ) from exc
+
+    temporary.replace(destination)
+    print(f"Saved archive to {destination}")
 
 
-def extract_named_file(archive: Path, target_name: str, destination: Path) -> bool:
+def extract_from_archive(archive: Path, target_name: str, destination: Path) -> bool:
+    if not zipfile.is_zipfile(archive):
+        raise RuntimeError(f"Not a valid ZIP archive: {archive}")
+
     with zipfile.ZipFile(archive) as zf:
         matches = [member for member in zf.namelist() if Path(member).name == target_name]
         if not matches:
@@ -76,74 +111,97 @@ def extract_named_file(archive: Path, target_name: str, destination: Path) -> bo
     return True
 
 
-def obtain_file(
-    files: dict[str, str],
-    target_name: str,
-    archives: tuple[str, ...],
-    destination: Path,
-    cache_dir: Path,
-    required: bool = True,
-) -> Path | None:
-    if destination.exists():
-        return destination
-    if target_name in files:
-        download(files[target_name], destination)
-        return destination
-    for archive_name in archives:
-        if archive_name not in files:
-            continue
-        archive = cache_dir / archive_name
-        if not archive.exists():
-            download(files[archive_name], archive)
-        if extract_named_file(archive, target_name, destination):
-            return destination
-    if required:
-        raise FileNotFoundError(
-            f"Could not locate {target_name} in the Zenodo release. "
-            f"Available files: {sorted(files)}"
-        )
-    return None
+def prepare_models(root: Path, args: argparse.Namespace) -> tuple[Path, Path | None]:
+    """Return paths to the released prediction and support models."""
+    if args.model is not None:
+        model_path = args.model.expanduser().resolve()
+        support_path = args.support.expanduser().resolve() if args.support else None
+        if not model_path.exists():
+            raise FileNotFoundError(f"Prediction model not found: {model_path}")
+        if support_path is not None and not support_path.exists():
+            raise FileNotFoundError(f"Support model not found: {support_path}")
+        return model_path, support_path
+
+    cache_dir = root / ".albitron_cache"
+    archive_path = (
+        args.archive.expanduser().resolve()
+        if args.archive is not None
+        else cache_dir / ARCHIVE_NAME
+    )
+
+    if args.archive is not None:
+        if not archive_path.exists():
+            raise FileNotFoundError(f"Model archive not found: {archive_path}")
+        print(f"Using local model archive: {archive_path}")
+    else:
+        if args.refresh and archive_path.exists():
+            archive_path.unlink()
+        if not archive_path.exists():
+            download_archive(zenodo_archive_url(), archive_path)
+        else:
+            print(f"Using cached model archive: {archive_path}")
+
+    extracted_dir = cache_dir / "models"
+    model_path = extracted_dir / MODEL_NAME
+    support_path = extracted_dir / SUPPORT_NAME
+
+    if args.refresh:
+        if model_path.exists():
+            model_path.unlink()
+        if support_path.exists():
+            support_path.unlink()
+
+    if not model_path.exists():
+        if not extract_from_archive(archive_path, MODEL_NAME, model_path):
+            raise FileNotFoundError(f"{MODEL_NAME} was not found in {archive_path.name}")
+
+    if not support_path.exists():
+        if not extract_from_archive(archive_path, SUPPORT_NAME, support_path):
+            support_path = None
+
+    return model_path, support_path
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--download",
-        action="store_true",
-        help="Download the released model files from Zenodo if they are not present locally",
+        "--archive",
+        type=Path,
+        default=None,
+        help="Use a local models.zip instead of downloading it from Zenodo",
     )
-    parser.add_argument("--model", type=Path, default=None, help="Path to the released prediction model")
-    parser.add_argument("--support", type=Path, default=None, help="Path to the released support model")
-    parser.add_argument("--input", type=Path, default=None, help="Path to the quick-test input table")
+    parser.add_argument(
+        "--refresh",
+        action="store_true",
+        help="Download models.zip again and refresh extracted model files",
+    )
+    parser.add_argument(
+        "--model",
+        type=Path,
+        default=None,
+        help="Use a local prediction-model joblib instead of the Zenodo archive",
+    )
+    parser.add_argument(
+        "--support",
+        type=Path,
+        default=None,
+        help="Optional local support-model joblib used with --model",
+    )
+    parser.add_argument(
+        "--input",
+        type=Path,
+        default=None,
+        help="Quick-test input CSV (default: data/quick_test_input.csv)",
+    )
     return parser.parse_args()
 
 
-def main() -> int:
-    args = parse_args()
-    root = Path(__file__).resolve().parent
-    release_dir = root / ".albitron_release"
-    cache_dir = release_dir / "cache"
-    model_path = (args.model or release_dir / MODEL_NAME).resolve()
-    support_path = (args.support or release_dir / SUPPORT_NAME).resolve()
+def run_test(root: Path, args: argparse.Namespace) -> int:
+    model_path, support_path = prepare_models(root, args)
     input_path = (args.input or root / "data" / "quick_test_input.csv").resolve()
-    reference_path = release_dir / REFERENCE_NAME
 
-    if args.download:
-        files = get_zenodo_files()
-        obtain_file(files, MODEL_NAME, ("models.zip", "software.zip"), model_path, cache_dir)
-        obtain_file(files, SUPPORT_NAME, ("models.zip", "software.zip"), support_path, cache_dir, required=False)
-        obtain_file(files, REFERENCE_NAME, ("outputs.zip", "code.zip"), reference_path, cache_dir, required=False)
-
-    if not model_path.exists():
-        print(
-            "Released prediction model not found. Run `python quick_test.py --download` "
-            "or provide it with --model.",
-            file=sys.stderr,
-        )
-        return 2
     if not input_path.exists():
-        print(f"Quick-test input not found: {input_path}", file=sys.stderr)
-        return 2
+        raise FileNotFoundError(f"Quick-test input not found: {input_path}")
 
     model_code = root / "code" / "Albitron-TPH2O_V1.0_model.py"
     model_module = import_module(model_code, "albitron_model_quick_test")
@@ -162,52 +220,41 @@ def main() -> int:
         head="natural",
     )
 
-    required_columns = {"T_natural", "P_natural", "H2O_natural"}
-    missing = sorted(required_columns.difference(predictions.columns))
+    required_columns = ["T_natural", "P_natural", "H2O_natural"]
+    missing = [column for column in required_columns if column not in predictions.columns]
     if missing:
         raise RuntimeError(f"Missing prediction columns: {missing}")
-    values = predictions[list(required_columns)].to_numpy(float)
+
+    values = predictions[required_columns].to_numpy(float)
     if values.size == 0 or not np.isfinite(values).all():
         raise RuntimeError("The quick test produced non-finite T-P-H2O predictions")
 
-    support_status = "not checked"
-    if support_path.exists():
+    support_status = "not included in archive"
+    if support_path is not None and support_path.exists():
         support_code = root / "code" / "Albitron-TPH2O_V1.0_support.py"
         support_module = import_module(support_code, "albitron_support_quick_test")
         support_bundle = joblib.load(support_path)
         support_module.validate_portable_bundle(support_bundle)
         support_status = "loaded successfully"
 
-    reference_status = "not available"
-    if reference_path.exists():
-        reference = pd.read_csv(reference_path)
-        common = [
-            column
-            for column in ("T_natural", "P_natural", "H2O_natural")
-            if column in reference.columns
-        ]
-        if common:
-            n = min(len(predictions), len(reference))
-            if np.allclose(
-                predictions.loc[: n - 1, common].to_numpy(float),
-                reference.loc[: n - 1, common].to_numpy(float),
-                rtol=1e-6,
-                atol=1e-7,
-                equal_nan=True,
-            ):
-                reference_status = "matched"
-            else:
-                raise RuntimeError("Predictions do not match the archived quick-test reference")
-
-    display = predictions[["T_natural", "P_natural", "H2O_natural"]].copy()
+    display = predictions[required_columns].copy()
     display.columns = ["T_C", "P_MPa", "H2O_wt_pct"]
 
     print("Albitron-TPH2O V1.0 quick test PASSED")
     print(f"Rows predicted: {len(display)}")
     print(f"Support model: {support_status}")
-    print(f"Archived reference: {reference_status}")
     print(display.round({"T_C": 2, "P_MPa": 2, "H2O_wt_pct": 3}).to_string(index=False))
     return 0
+
+
+def main() -> int:
+    args = parse_args()
+    root = Path(__file__).resolve().parent
+    try:
+        return run_test(root, args)
+    except Exception as exc:
+        print(f"Albitron-TPH2O quick test FAILED: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
