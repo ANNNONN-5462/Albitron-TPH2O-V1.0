@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+title: "Albitron-TPH2O V1.0"
+message: "If you use this software or calibration archive, please cite the associated manuscript and the archived Zenodo release."
+type: software
+authors:
+  - family-names: Yang
+    given-names: Bowei
+  - family-names: Liu
+    given-names: Dianhewen
+  - family-names: Hou
+    given-names: Tong
+    orcid: "https://orcid.org/0000-0002-8847-3018"
+version: "1.0"
+doi: "10.5281/zenodo.22183009"
+license: MIT
