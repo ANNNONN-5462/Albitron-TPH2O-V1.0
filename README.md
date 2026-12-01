@@ -2,7 +2,7 @@
 
 Open-source Python code and calibration data for:
 
-**Albitron: Joint T-P-H2O prediction from heterogeneous plagioclase-liquid experimental archives**
+**How reliable are magmatic temperature, pressure, and water estimates from plagioclase--liquid chemistry?**
 
 Albitron predicts temperature (T), pressure (P), and dissolved H2O from paired plagioclase-liquid major-element chemistry. The release includes grouped validation, study-held-out validation, a target-specific support/applicability analysis, and scripts for the paired ablation analyses reported with the model.
 
