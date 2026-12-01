@@ -26,7 +26,7 @@ Albitron-TPH2O/
 
 Large release files are stored at Zenodo rather than in this repository:
 
-https://doi.org/10.5281/zenodo.22183009
+https://doi.org/10.5281/zenodo.24710330
 
 The Zenodo release contains the trained prediction and support models, the Windows executable, archived outputs, and additional software files associated with Albitron-TPH2O V1.0.
 
@@ -196,7 +196,7 @@ Citation metadata are provided in `CITATION.cff`. Please cite the associated man
 
 Permanent archive:
 
-https://doi.org/10.5281/zenodo.22183009
+https://doi.org/10.5281/zenodo.24710330
 
 ## Contact
 
